@@ -1,0 +1,35 @@
+# ── Build output ───────────────────────────────
+build/
+out/
+cmake-build-*/
+
+# ── CMake generated files ──────────────────────
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+compile_commands.json
+
+# ── Compiled objects and binaries ──────────────
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dSYM/
+*.exe
+*.out
+
+# ── IDE: CLion / JetBrains ─────────────────────
+.idea/
+
+# ── IDE: VS Code ───────────────────────────────
+.vscode/
+
+# ── clangd cache ───────────────────────────────
+.cache/
+
+# ── macOS ──────────────────────────────────────
+.DS_Store
