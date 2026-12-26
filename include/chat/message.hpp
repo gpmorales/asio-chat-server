@@ -20,7 +20,7 @@ namespace chat {
 			boost::uuids::uuid roomId{};
 			boost::uuids::uuid senderId{};
 			std::uint64_t createdAt{};
-			std::uint16_t bodyLength{};
+			std::size_t bodyLength{};
 			std::uint8_t reserved[6] {}; // padding
 		};
 
@@ -34,7 +34,7 @@ namespace chat {
 		// Since header is trivially copyable, a move would simply perform a copy
 		// As for the body field, despite 'body' being a rvalue reference TYPE, the expression itself is a lvalue
 		// We must cast it using 'std::move' so it becomes a 'rvalue expression'  so the move constructor is invoked by std::vector
-		Message(Header header, std::vector<uint8_t>&& body) : header_(header), body_(std::move(body)) {
+		Message(Header&& header, std::vector<uint8_t>&& body) : header_(header), body_(std::move(body)) {
 			// Ensure the vector size is equal to what hte header bodyLength claims
 			this->header_.bodyLength = this->body_.size();
 		}
@@ -45,6 +45,14 @@ namespace chat {
 
 		const uint8_t* getBodyByteData() const {
 			return this->body_.data();
+		}
+
+		std::size_t getBodySize() const {
+			return this->body_.size();
+		}
+
+		std::size_t getTotalSize() const {
+			return this->body_.size() + sizeof(Header);
 		}
 
 	private:
