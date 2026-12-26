@@ -13,7 +13,9 @@ The project is also a way to learn how TCP and networking work, step by step.
 
 - Backend engineer. Strongest language: Java.
 - Knows C, POSIX threads and mutexes.
-- Finished a C++ refresher (repo `~/Desktop/cpp`): RAII, move semantics, smart pointers, templates, exceptions, `std::thread`/`jthread`, mutexes, atomics, memory model.
+- C++ refresher (repo `~/Desktop/cpp`): finished modules 1–10 (fundamentals, references/pointers, RAII, stack/heap, ownership/lifetime, move semantics, smart pointers, STL, templates, exceptions). Stopped halfway through module 11 (`std::thread`/`jthread`).
+- Not done yet: mutexes, atomics, memory model. Teach them from scratch when the threading model comes up.
+- Last lesson was a couple of weeks ago. Re-explain every concept briefly when it comes up; do not assume recall.
 - New to: TCP/IP internals, the socket API, Asio.
 
 ## How to teach this project

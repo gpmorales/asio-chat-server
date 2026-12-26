@@ -16,6 +16,7 @@ find_package(Boost 1.92 CONFIG REQUIRED)
 # ── Server executable ──────────────────────────
 add_executable(chat_server
     src/main.cpp
+    src/util/byte_buffer.cpp
 )
 
 target_include_directories(chat_server PRIVATE include)

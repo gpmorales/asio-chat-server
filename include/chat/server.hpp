@@ -25,15 +25,23 @@ namespace chat {
 
 	public:
 
+		// TODO
 		void startAcceptingConnections() {
 
 		}
 
+		// TODO
+		// callback
 		void onAcceptedConnection() {
 			if (rooms_.empty()) {
 
 			}
+
+			// Create a room and a session
 		}
+
+		// TODO
+
 
 	private:
 

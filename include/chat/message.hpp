@@ -13,9 +13,15 @@
 // how many body bytes to read next.
 
 namespace chat {
+
 	class Message {
+
 	public:
+
 		struct Header {
+			constexpr static uint32_t MAGIC_NUMBER = 0xCAFEBABE;
+
+			uint32_t magicNumber = MAGIC_NUMBER;
 			boost::uuids::uuid id{};
 			boost::uuids::uuid roomId{};
 			boost::uuids::uuid senderId{};
@@ -34,7 +40,7 @@ namespace chat {
 		// Since header is trivially copyable, a move would simply perform a copy
 		// As for the body field, despite 'body' being a rvalue reference TYPE, the expression itself is a lvalue
 		// We must cast it using 'std::move' so it becomes a 'rvalue expression'  so the move constructor is invoked by std::vector
-		Message(Header&& header, std::vector<uint8_t>&& body) : header_(header), body_(std::move(body)) {
+		Message(Header header, std::vector<uint8_t>&& body) : header_(header), body_(std::move(body)) {
 			// Ensure the vector size is equal to what hte header bodyLength claims
 			this->header_.bodyLength = this->body_.size();
 		}

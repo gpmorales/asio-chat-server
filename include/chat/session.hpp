@@ -4,7 +4,6 @@
 #include <vector>
 #include <boost/asio.hpp>
 #include "chat/message.hpp"
-#include <cstring>
 
 #include "room.hpp"
 
@@ -31,113 +30,184 @@
 // The write call blocks until the SEND buffer free's up, meaning if there were other clients that needed to receive
 // this message they would have to wait even if their connections or programs were able to receive new data.
 
+// *** Why a Session is held by a shared_ptr ***
+// An async read or write returns at once. Its callback runs LATER, on the event-loop thread.
+// The Room or the client can drop the Session (destroy it) before that callback runs.
+// Without protection, the callback then uses a Session that is already freed. That is a crash.
+//
+// Fix: each async call captures a copy of the shared_ptr ('self', from shared_from_this()) in its callback.
+// That copy keeps the Session alive by incrementing the reference counter until the callback runs.
+// The callback sees the error, starts no new read or write, and returns.
+// Then the last shared_ptr goes away, and only then is the Session destroyed.
+
+
+// ================ Kernel SEND buffer caveats ================
+// 1) Each socket gets its OWN send buffer and receive buffer in kernel memory. There is no global one.
+//    The ONE-WRITE-AT-A-TIME rule (point 4) applies per socket. Different sockets never mix bytes.
+//
+// 2) The send buffer is a queue of BYTES, not of messages, and it has a size limit.
+//    Each write adds its bytes to the end, in order. The kernel does not know where one Message ends and the next one starts.
+//    The kernel takes bytes from the front and sends them. Sent bytes stay until the other side ACKs them,
+//    then the kernel removes them. With no ACK in time, the kernel sends the same bytes again.
+//
+// 3) When the send buffer is full:
+//    - blocking write:     the thread waits until there is room.
+//    - non-blocking write: the kernel takes only the bytes that fit (maybe none) and returns how many.
+//                          This is not an error. The rest must go in another system call.
+//
+// 4) So one Message can take several system calls. If a second write on the SAME socket starts
+//    before the first one finishes, their bytes interleave, and both Messages are corrupted.
+//
+// Solution:
+// Only call the non_blocking write() if the queue has one item. All messages are queued up
+// but this guarantees the SINGLE-WRITE-AT-A-TIME rule. Once the message's bytes have been put on the SEND buffer
+// the callback is invoked, we remove the message from the top of the queue since we finished processing it
+// we then check if there are more messages on the queue, and start processing the next only. This ensures
+// that 'writeToSocket_' is only called once at any given moment while there are multiple messages.
+
+
+// ============== Kernel RECEIVE buffer facts ==============
+// 1) The RECEIVE buffer is a stream of BYTES, just like the send buffer. It has no message boundaries.
+//    TCP keeps each client's bytes in order, so we never reorder them ourselves.
+//
+// 2) Only one read at a time per socket. Bytes that arrive between our reads wait in the
+//    kernel receive buffer until we ask for them, so we need no queue of our own here.
+//
+// 3) The read must be non-blocking. A blocking read freezes the server's thread while this client
+//    sends nothing, so every other Session on that thread waits too.
+//    Reading promptly also keeps the RECEIVE buffer from filling. A full receive buffer makes our
+//    kernel report "no room" (window = 0), and then the client's kernel stops sending.
+
+
 namespace chat {
-
 	class Session : public std::enable_shared_from_this<Session> {
-
-
-		// NOTE: When a client requests a connection, our server accepts it and THE KERNEL creates a new socket for it.
-		// This socket is connected and the client's IP and port are ALREADY set on it. Now the server will be able to send data
-		// to the client by using this socket object.
+		// Unique connection session identifier
 		boost::uuids::uuid id_;
-		boost::asio::ip::tcp::socket socket_;
-		std::vector<uint8_t> readBuffer_;
-		std::queue<std::vector<uint8_t>> writeQueue_;
-		std::unique_ptr<Room> room;
 
-		// Called when data is put on the Kernel's SEND buffer (the kernel will handle sending the data to its destination)
-		// This will start a chain (recursive almost)
+		// Client requests a connection, our io_context accepts the connection and creates a Socket object
+		// The server creates a Session obj for 2-way communication between the Client and Server by accepting the object here
+		std::unique_ptr<boost::asio::ip::tcp::socket> socket_;
 
-		// *** Kernel SEND buffer caveats ***
-		// 1) Each socket gets its OWN send buffer and receive buffer in kernel memory. There is no global one.
-		//    The ONE-WRITE-AT-A-TIME rule (point 4) applies per socket. Different sockets never mix bytes.
-		//
-		// 2) The send buffer is a queue of BYTES, not of messages, and it has a size limit.
-		//    Each write adds its bytes to the end, in order. The kernel does not know where one Message ends and the next one starts.
-		//    The kernel takes bytes from the front and sends them. Sent bytes stay until the other side ACKs them,
-		//    then the kernel removes them. With no ACK in time, the kernel sends the same bytes again.
-		//
-		// 3) When the send buffer is full:
-		//    - blocking write:     the thread waits until there is room.
-		//    - non-blocking write: the kernel takes only the bytes that fit (maybe none) and returns how many.
-		//                          This is not an error. The rest must go in another system call.
-		//
-		// 4) So one Message can take several system calls. If a second write on the SAME socket starts
-		//    before the first one finishes, their bytes interleave, and both Messages are corrupted.
+		// Meant to capture Client sent data on the Server-side
+		Message::Header receivedMessageHeader_;
+		std::vector<uint8_t> receivedMessageBody_;
 
-		// Solution:
-		// Only call the non_blocking write() if the queue has one item. All messages are queued up
-		// but this guarantees the SINGLE-WRITE-AT-A-TIME rule. Once the message's bytes have been put on the SEND buffer
-		// the callback is invoked, we remove the message from the top of the queue since we finished processing it
-		// we then check if there are more messages on the queue, and start processing the next only. This ensures
-		// that 'writeToSocket_' is only called once at any given moment while there are multiple messages.
-		void onCompletedWrite_(const boost::system::error_code &errorCode) {
-			if (errorCode) {
-				// stop the chain and close the session
-				socket_.close();
-				room->notifySessionTermination();
-				return;
-			}
+		// Meant to send Server-side data to the client
+		std::queue<std::shared_ptr<const std::vector<uint8_t>> > writeQueue_;
 
-			// Assume we have completed writing all bytes of the previous message to the SEND buffer stream
-			writeQueue_.pop();
+		// Session's owning room, each session should belong to only one Room
+		// Used to relay client send data to other clients in the same room
+		std::unique_ptr<Room> room_;
 
-			// Get the next message at top of the queue via peak, then send it, that way the next callback
-			// will only be invoked when all of its bytes are written to the SEND buffer
-			if (!writeQueue_.empty()) {
-				processNextMessage_();
-			}
-		}
 
-		void processNextMessage_() {
+		void sendNextMessage_() {
 			// The byte buffer is populated with the entire Message -> [messageHeader..., messageBody]
-			// This is a reference to the queue element, it will survive the scope of this function (only the address container is destroyed)
-			const std::vector<uint8_t>& messageByteBuffer = writeQueue_.front();
+			// This is a reference to the queue element, it will survive the scope of this function (only the address  var is destroyed)
+			const std::vector<uint8_t>* messageByteBuffer = writeQueue_.front().get();
 
-			// shared pointer is copied since it's passed by value, incrementing counter
+			// Keep connection session object alive while writing to SEND buffer
 			const std::shared_ptr<Session> sharedConnectionSession = shared_from_this();
+
+			// This callback is invoked when ALL bytes are successfully written to the SEND buffer (no partial writes)
+			// Can also be invoked when the client disconnects, returning an error code that we must handle.
 			boost::asio::async_write(
-				socket_,
-				boost::asio::buffer(messageByteBuffer,  messageByteBuffer.size()),
-				[sharedConnectionSession] (const boost::system::error_code &errorCode, size_t _) {
-					sharedConnectionSession->onCompletedWrite_(errorCode);
+				*socket_,
+				boost::asio::buffer(messageByteBuffer->data(), messageByteBuffer->size()),
+				[sharedConnectionSession](const boost::system::error_code &errorCode, size_t _) {
 					if (errorCode) {
-						sharedConnectionSession.reset();
+						sharedConnectionSession->terminateSession();
+						return;
+					}
+
+					// Remove the front message from the queue since by this point we have completed writing all bytes to the SEND buffer
+					sharedConnectionSession->writeQueue_.pop();
+
+					// Assuming this method is invoked at most once at any given moment, we can start trying to write the next
+					// message on the queue to the SEND buffer. sendNextMessage() will use this method as its recursive callback.
+					if (!sharedConnectionSession->writeQueue_.empty()) {
+						sharedConnectionSession->sendNextMessage_();
 					}
 				}
 			);
 		}
 
-		// This callback is called once ALL bytes of data are placed on the SEND buffer,which means there was no
-		// partial write. However, it is also called when the client disconnects, returning an error that we must handle.
+		// This callback is invoked when exactly the number of bytes we asked for are written in our Message Header 'buffer'
+		// or there is an error when populating this buffer.
+		void readNextMessageHeader_() {
+			// Keep connection session object alive while reading from RECEIVE buffer
+			const std::shared_ptr<Session> sharedConnectionSession = shared_from_this();
 
-		// ========================== Helper methods ==========================
-		static std::vector<uint8_t> buildMessageByteBuffer_(const Message& message) {
-			std::vector<uint8_t> byteBuffer;
-			byteBuffer.resize(message.getTotalSize());
+			boost::asio::async_read(
+				*socket_,
+				boost::asio::buffer(&receivedMessageHeader_, sizeof(Message::Header)),
+				[sharedConnectionSession] (const boost::system::error_code &errorCode, size_t _) {
+					if (errorCode) {
+						sharedConnectionSession->terminateSession();
+						return;
+					}
 
-			const Message::Header messageHeader = message.getHeader();
+					// Validate header
+					if (sharedConnectionSession->receivedMessageHeader_.magicNumber != Message::Header::MAGIC_NUMBER) {
+						sharedConnectionSession->terminateSession();
+						return;
+					}
 
-			std::memcpy(byteBuffer.data(), &messageHeader, sizeof(Message::Header));
-			std::memcpy(byteBuffer.data() + sizeof(Message::Header), message.getBodyByteData(), message.getBodySize());
-			return byteBuffer;
+					// Try to read the message body assuming the message header was properly parsed
+					sharedConnectionSession->readMessageBody_();
+				}
+			);
 		}
 
+		void readMessageBody_() {
+			const std::shared_ptr<Session> sharedConnectionSession = shared_from_this();
+			receivedMessageBody_.resize(sharedConnectionSession->receivedMessageHeader_.bodyLength);
+
+			boost::asio::async_read(
+				*socket_,
+				boost::asio::buffer(receivedMessageBody_.data(), receivedMessageBody_.size()),
+				[sharedConnectionSession] (const boost::system::error_code &errorCode, size_t _) {
+					if (errorCode) {
+						sharedConnectionSession->terminateSession();
+						return;
+					}
+
+					// Create Message, notify room
+					Message message = Message{
+						sharedConnectionSession->receivedMessageHeader_,
+						std::move(sharedConnectionSession->receivedMessageBody_)
+					};
+					sharedConnectionSession->room_->fanOutMessage(message);
+
+					// Begin reading the next header (asynchronously) on successful read of this entire Message
+					sharedConnectionSession->readNextMessageHeader_();
+				}
+			);
+		}
+
+		// Close the socket object and notify owning Room to drop this connection.
+		// If the owning room removes the last reference to this Session, the Session's destructor is invoked
+		void terminateSession() const {
+			socket_->close();
+			room_->removeSession(id_);
+		}
 
 	public:
 		// TODO default ctor, delete no arg ctor
 
-		void sendMessage(const Message& message) {
-			std::vector<uint8_t> messageByteBuffer = buildMessageByteBuffer_(message);
-			writeQueue_.push(std::move(messageByteBuffer));
+		// Transfer ownership of the shared_ptr container to the writeQueue to prevent an unnecessary reference count increment
+		void sendMessage(std::shared_ptr<const std::vector<uint8_t>> sharedMessageBuffer) {
+			writeQueue_.push(std::move(sharedMessageBuffer));
 			if (writeQueue_.size() == 1) {
-				processNextMessage_();
+				sendNextMessage_();
 			}
+		}
+
+		void readMessage() {
+			readNextMessageHeader_();
 		}
 
 		boost::uuids::uuid getSessionId() const {
 			return id_;
 		}
-
 	};
 }
