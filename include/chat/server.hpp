@@ -1,11 +1,7 @@
 #pragma once
 
-#include <memory>
-
 #include <boost/asio.hpp>
-
 #include "chat/room.hpp"
-#include "chat/session.hpp"
 
 // A Server accepts client connections.
 // For each accepted connection, it creates a Session and gives it to a Room.
@@ -16,35 +12,17 @@
 
 namespace chat {
 
-	class Server {
+	constexpr static uint16_t MIN_ROOMS_SUPPORTED = 10;
 
-		// TODO
-		// Use buckets for number of client connections to delegate connections to rooms with less sessions
-		// OR use an id for a room?
-		std::vector<Room> rooms_{};
+	class Server {
+		//std::unordered_map<boost::uuids::uuid, Room> roomsById_{};
+		std::unique_ptr<Room> room_;
+		boost::asio::io_context &ioContext_;
+		boost::asio::ip::tcp::acceptor acceptor_;
 
 	public:
+		Server(boost::asio::io_context &ioContext);
 
-		// TODO
-		void startAcceptingConnections() {
-
-		}
-
-		// TODO
-		// callback
-		void onAcceptedConnection() {
-			if (rooms_.empty()) {
-
-			}
-
-			// Create a room and a session
-		}
-
-		// TODO
-
-
-	private:
-
+		void doAccept();
 	};
-
 }

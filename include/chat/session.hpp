@@ -1,11 +1,11 @@
 #pragma once
 
+#include <memory>
 #include <queue>
 #include <vector>
 #include <boost/asio.hpp>
 #include "chat/message.hpp"
-
-#include "room.hpp"
+#include "chat/util/uuid.hpp"
 
 // A Session is the server-side object for one connected client.
 // It is created when the server accepts a connection, and destroyed on EOF or error.
@@ -80,134 +80,55 @@
 
 
 namespace chat {
+	class Room;
+
 	class Session : public std::enable_shared_from_this<Session> {
 		// Unique connection session identifier
-		boost::uuids::uuid id_;
+		boost::uuids::uuid id_ = util::generateUuid();
 
 		// Client requests a connection, our io_context accepts the connection and creates a Socket object
 		// The server creates a Session obj for 2-way communication between the Client and Server by accepting the object here
-		std::unique_ptr<boost::asio::ip::tcp::socket> socket_;
+		boost::asio::ip::tcp::socket socket_;
 
 		// Meant to capture Client sent data on the Server-side
-		Message::Header receivedMessageHeader_;
-		std::vector<uint8_t> receivedMessageBody_;
+		Message::Header receivedMessageHeader_{};
+		std::vector<uint8_t> receivedMessageBody_{};
 
 		// Meant to send Server-side data to the client
-		std::queue<std::shared_ptr<const std::vector<uint8_t>> > writeQueue_;
+		std::queue<std::shared_ptr<const std::vector<uint8_t>> > sendQueue_{};
 
-		// Session's owning room, each session should belong to only one Room
-		// Used to relay client send data to other clients in the same room
-		std::unique_ptr<Room> room_;
+		// The Room that owns this Session's. Each Session belongs to only one Room (for now).
+		// Relays client-sent data to other clients in the same room
+		Room &room_;
+
+		bool closed_ = false;
 
 
-		void sendNextMessage_() {
-			// The byte buffer is populated with the entire Message -> [messageHeader..., messageBody]
-			// This is a reference to the queue element, it will survive the scope of this function (only the address  var is destroyed)
-			const std::vector<uint8_t>* messageByteBuffer = writeQueue_.front().get();
-
-			// Keep connection session object alive while writing to SEND buffer
-			const std::shared_ptr<Session> sharedConnectionSession = shared_from_this();
-
-			// This callback is invoked when ALL bytes are successfully written to the SEND buffer (no partial writes)
-			// Can also be invoked when the client disconnects, returning an error code that we must handle.
-			boost::asio::async_write(
-				*socket_,
-				boost::asio::buffer(messageByteBuffer->data(), messageByteBuffer->size()),
-				[sharedConnectionSession](const boost::system::error_code &errorCode, size_t _) {
-					if (errorCode) {
-						sharedConnectionSession->terminateSession();
-						return;
-					}
-
-					// Remove the front message from the queue since by this point we have completed writing all bytes to the SEND buffer
-					sharedConnectionSession->writeQueue_.pop();
-
-					// Assuming this method is invoked at most once at any given moment, we can start trying to write the next
-					// message on the queue to the SEND buffer. sendNextMessage() will use this method as its recursive callback.
-					if (!sharedConnectionSession->writeQueue_.empty()) {
-						sharedConnectionSession->sendNextMessage_();
-					}
-				}
-			);
-		}
+		// This callback is invoked when ALL bytes are successfully written to the SEND buffer (no partial writes)
+		// Can also be invoked when the client disconnects, returning an error code that we must handle.
+		void sendNextMessage();
 
 		// This callback is invoked when exactly the number of bytes we asked for are written in our Message Header 'buffer'
 		// or there is an error when populating this buffer.
-		void readNextMessageHeader_() {
-			// Keep connection session object alive while reading from RECEIVE buffer
-			const std::shared_ptr<Session> sharedConnectionSession = shared_from_this();
+		void readNextMessageHeader();
 
-			boost::asio::async_read(
-				*socket_,
-				boost::asio::buffer(&receivedMessageHeader_, sizeof(Message::Header)),
-				[sharedConnectionSession] (const boost::system::error_code &errorCode, size_t _) {
-					if (errorCode) {
-						sharedConnectionSession->terminateSession();
-						return;
-					}
-
-					// Validate header
-					if (sharedConnectionSession->receivedMessageHeader_.magicNumber != Message::Header::MAGIC_NUMBER) {
-						sharedConnectionSession->terminateSession();
-						return;
-					}
-
-					// Try to read the message body assuming the message header was properly parsed
-					sharedConnectionSession->readMessageBody_();
-				}
-			);
-		}
-
-		void readMessageBody_() {
-			const std::shared_ptr<Session> sharedConnectionSession = shared_from_this();
-			receivedMessageBody_.resize(sharedConnectionSession->receivedMessageHeader_.bodyLength);
-
-			boost::asio::async_read(
-				*socket_,
-				boost::asio::buffer(receivedMessageBody_.data(), receivedMessageBody_.size()),
-				[sharedConnectionSession] (const boost::system::error_code &errorCode, size_t _) {
-					if (errorCode) {
-						sharedConnectionSession->terminateSession();
-						return;
-					}
-
-					// Create Message, notify room
-					Message message = Message{
-						sharedConnectionSession->receivedMessageHeader_,
-						std::move(sharedConnectionSession->receivedMessageBody_)
-					};
-					sharedConnectionSession->room_->fanOutMessage(message);
-
-					// Begin reading the next header (asynchronously) on successful read of this entire Message
-					sharedConnectionSession->readNextMessageHeader_();
-				}
-			);
-		}
+		// Helper method called in 'readNextMessageHeader'
+		void readMessageBody();
 
 		// Close the socket object and notify owning Room to drop this connection.
 		// If the owning room removes the last reference to this Session, the Session's destructor is invoked
-		void terminateSession() const {
-			socket_->close();
-			room_->removeSession(id_);
-		}
+		void terminateSession(const boost::system::error_code &error_code);
 
 	public:
-		// TODO default ctor, delete no arg ctor
 
-		// Transfer ownership of the shared_ptr container to the writeQueue to prevent an unnecessary reference count increment
-		void sendMessage(std::shared_ptr<const std::vector<uint8_t>> sharedMessageBuffer) {
-			writeQueue_.push(std::move(sharedMessageBuffer));
-			if (writeQueue_.size() == 1) {
-				sendNextMessage_();
-			}
-		}
+		Session() = delete;
 
-		void readMessage() {
-			readNextMessageHeader_();
-		}
+		Session(boost::asio::ip::tcp::socket &&socket, Room &room);
 
-		boost::uuids::uuid getSessionId() const {
-			return id_;
-		}
+		void sendMessage(std::shared_ptr<const std::vector<uint8_t>> sharedMessageBuffer);
+
+		void startReadingMessages();
+
+		boost::uuids::uuid getSessionId() const;
 	};
 }
