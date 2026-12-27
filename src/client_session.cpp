@@ -1,14 +1,14 @@
-#include "chat/session.hpp"
+#include "chat/client_session.hpp"
 #include <iostream>
 #include <boost/uuid/uuid_io.hpp>
 #include "chat/room.hpp"
 
 namespace chat {
 
-	Session::Session(boost::asio::ip::tcp::socket &&socket, Room &room) : socket_(std::move(socket)), room_(room) {}
+	ClientSession::ClientSession(boost::asio::ip::tcp::socket &&socket, Room &room) : socket_(std::move(socket)), room_(room) {}
 
 	// ============================ Public methods ============================
-	void Session::sendMessage(std::shared_ptr<const std::vector<uint8_t>> sharedMessageBuffer) {
+	void ClientSession::sendMessage(std::shared_ptr<const std::vector<uint8_t>> sharedMessageBuffer) {
 		// Transfer ownership of the shared_ptr container to the 'sendQueue' to prevent a reference count decrement at scope exit
 		sendQueue_.push(std::move(sharedMessageBuffer));
 		if (sendQueue_.size() == 1) {
@@ -16,22 +16,25 @@ namespace chat {
 		}
 	}
 
-	void Session::startReadingMessages() {
+	void ClientSession::startReadingMessages() {
+		// TODO readClientIdentityMessage() first
 		readNextMessageHeader();
 	}
 
-	boost::uuids::uuid Session::getSessionId() const {
+	boost::uuids::uuid ClientSession::getClientSessionId() const {
 		return id_;
 	}
+	// ========================================================================
+
 
 	// ============================ Private methods ============================
-	void Session::sendNextMessage() {
+	void ClientSession::sendNextMessage() {
 		// The byte buffer is populated with the entire Message -> [messageHeader..., messageBody]
 		// This is a reference to the queue element, it will survive the scope of this function (only the address  var is destroyed)
 		const std::vector<uint8_t> *messageByteBuffer = sendQueue_.front().get();
 
 		// Keep connection session object alive while writing to SEND buffer
-		const std::shared_ptr<Session> sharedConnectionSession = shared_from_this();
+		const std::shared_ptr<ClientSession> sharedConnectionSession = shared_from_this();
 
 		// This callback is invoked when ALL bytes are successfully written to the SEND buffer (no partial writes)
 		// Can also be invoked when the client disconnects, returning an error code that we must handle.
@@ -58,9 +61,26 @@ namespace chat {
 		);
 	}
 
-	void Session::readNextMessageHeader() {
+	//void ClientSession::readIdentityMessage() {
+	//	const std::shared_ptr<ClientSession> sharedConnectionSession = shared_from_this();
+	//	boost::asio::async_read(
+	//		socket_,
+	//		boost::asio::buffer(, ),
+	//		[sharedConnectionSession](const boost::system::error_code &errorCode, const size_t bytesRead) {
+	//			if (errorCode.failed()) {
+	//				sharedConnectionSession->terminateSession(errorCode);
+	//				return;
+	//			}
+
+	//			std::clog << "Session " << sharedConnectionSession->id_ << ": read body, " << bytesRead << " bytes\n";
+	//			sharedConnectionSession->startReadingMessages();
+	//		}
+	//	);
+	//}
+
+	void ClientSession::readNextMessageHeader() {
 		// Keep connection session object alive while reading from RECEIVE buffer
-		const std::shared_ptr<Session> sharedConnectionSession = shared_from_this();
+		const std::shared_ptr<ClientSession> sharedConnectionSession = shared_from_this();
 
 		boost::asio::async_read(
 			socket_,
@@ -87,8 +107,8 @@ namespace chat {
 		);
 	}
 
-	void Session::readMessageBody() {
-		const std::shared_ptr<Session> sharedConnectionSession = shared_from_this();
+	void ClientSession::readMessageBody() {
+		const std::shared_ptr<ClientSession> sharedConnectionSession = shared_from_this();
 		receivedMessageBody_.resize(sharedConnectionSession->receivedMessageHeader_.bodyLength);
 
 		boost::asio::async_read(
@@ -100,7 +120,9 @@ namespace chat {
 					return;
 				}
 
-				std::clog << "Session " << sharedConnectionSession->id_ << ": read body, " << bytesRead << " bytes\n";
+				std::string text = std::string(sharedConnectionSession->receivedMessageBody_.begin(), sharedConnectionSession->receivedMessageBody_.end());
+				std::clog << "Session " << sharedConnectionSession->id_ << ": read body, " << bytesRead << " bytes ==> " << text << "\n";
+
 
 				// Create Message and notify room
 				const boost::uuids::uuid originatingSessionId = sharedConnectionSession->id_;
@@ -109,7 +131,7 @@ namespace chat {
 					std::move(sharedConnectionSession->receivedMessageBody_)
 				};
 
-				sharedConnectionSession->room_.fanOutMessage(
+				sharedConnectionSession->room_.sendMessageToAllClients(
 					originatingSessionId,
 					message
 				);
@@ -120,7 +142,7 @@ namespace chat {
 		);
 	}
 
-	void Session::terminateSession(const boost::system::error_code &error_code) {
+	void ClientSession::terminateSession(const boost::system::error_code &error_code) {
 		if (closed_) {
 			return;
 		}
@@ -135,7 +157,7 @@ namespace chat {
 			std::cerr << "Socket close failed: " << closeError.message() << '\n';
 		}
 
-		room_.removeSession(id_);
+		room_.removeClientSession(id_);
 	}
-
+	// ========================================================================
 }

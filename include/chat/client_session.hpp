@@ -82,7 +82,7 @@
 namespace chat {
 	class Room;
 
-	class Session : public std::enable_shared_from_this<Session> {
+	class ClientSession : public std::enable_shared_from_this<ClientSession> {
 		// Unique connection session identifier
 		boost::uuids::uuid id_ = util::generateUuid();
 
@@ -91,6 +91,7 @@ namespace chat {
 		boost::asio::ip::tcp::socket socket_;
 
 		// Meant to capture Client sent data on the Server-side
+		// TODO IdentityMessage receivedIdentityMessage_{};
 		Message::Header receivedMessageHeader_{};
 		std::vector<uint8_t> receivedMessageBody_{};
 
@@ -121,14 +122,14 @@ namespace chat {
 
 	public:
 
-		Session() = delete;
+		ClientSession() = delete;
 
-		Session(boost::asio::ip::tcp::socket &&socket, Room &room);
+		ClientSession(boost::asio::ip::tcp::socket &&socket, Room &room);
 
 		void sendMessage(std::shared_ptr<const std::vector<uint8_t>> sharedMessageBuffer);
 
 		void startReadingMessages();
 
-		boost::uuids::uuid getSessionId() const;
+		boost::uuids::uuid getClientSessionId() const;
 	};
 }

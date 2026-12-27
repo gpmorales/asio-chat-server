@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <boost/uuid/uuid.hpp>
 #include "chat/message.hpp"
+#include "util/uuid.hpp"
 
 // A Room is a server-side group of active Sessions (one Session = one connected client).
 //
@@ -18,21 +19,21 @@
 // The link goes both ways: the Room knows its Sessions, and each Session knows its Room,
 // so a Session can hand each Message it reads to the correct Room.
 namespace chat {
-	class Session;
+	class ClientSession;
 
 	// Server-side object
 	class Room {
-		boost::uuids::uuid id_{};
-		std::unordered_map<boost::uuids::uuid, std::shared_ptr<Session>> clientSessionsById_{};
+		boost::uuids::uuid id_ = util::generateUuid();
+		std::unordered_map<boost::uuids::uuid, std::shared_ptr<ClientSession>> clientSessionsById_{};
 
 	public:
 
-		void fanOutMessage(std::optional<boost::uuids::uuid> originatingSessionId , const Message& message);
+		void sendMessageToAllClients(std::optional<boost::uuids::uuid> originatingSessionId , const Message& message);
 
 		// Add a Session when a client requests to connect to a Room
-		void addClientSession(std::shared_ptr<Session> clientSession);
+		void addClientSession(std::shared_ptr<ClientSession> clientSession);
 
 		// Remove a Session when a client's connections drops, or they leave the room
-		void removeSession(const boost::uuids::uuid clientSessionId);
+		void removeClientSession(boost::uuids::uuid clientSessionId);
 	};
 }

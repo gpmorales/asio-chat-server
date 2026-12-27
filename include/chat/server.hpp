@@ -23,6 +23,6 @@ namespace chat {
 	public:
 		Server(boost::asio::io_context &ioContext);
 
-		void doAccept();
+		void acceptClientSessions();
 	};
 }
