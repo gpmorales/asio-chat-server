@@ -17,6 +17,14 @@ namespace chat {
 			[this](const boost::system::error_code &errorCode, boost::asio::ip::tcp::socket socket) {
 				if (errorCode.failed()) {
 					std::cout << "Failed to accept Client initiated connection: " << errorCode.message() << "\n";
+					acceptClientSessions();
+					return;
+				}
+
+				try {
+					std::cout << "Accepted Client initiated connection from IP address: " <<  socket.remote_endpoint().address().to_string() << "\n";
+				} catch (const boost::system::system_error& e) {
+					std::cout << " Failed to log client remote endpoint details: " << e.what() << "\n";
 				}
 
 				// TODO future impl, create Rooms using uuid, then enforce clients to send an initial identity message

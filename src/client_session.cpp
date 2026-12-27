@@ -24,6 +24,7 @@ namespace chat {
 	boost::uuids::uuid ClientSession::getClientSessionId() const {
 		return id_;
 	}
+
 	// ========================================================================
 
 
@@ -33,15 +34,13 @@ namespace chat {
 		// This is a reference to the queue element, it will survive the scope of this function (only the address  var is destroyed)
 		const std::vector<uint8_t> *messageByteBuffer = sendQueue_.front().get();
 
-		// Keep connection session object alive while writing to SEND buffer
-		const std::shared_ptr<ClientSession> sharedConnectionSession = shared_from_this();
-
 		// This callback is invoked when ALL bytes are successfully written to the SEND buffer (no partial writes)
 		// Can also be invoked when the client disconnects, returning an error code that we must handle.
 		boost::asio::async_write(
 			socket_,
 			boost::asio::buffer(messageByteBuffer->data(), messageByteBuffer->size()),
-			[sharedConnectionSession](const boost::system::error_code &errorCode, const size_t bytesWritten) {
+			[sharedConnectionSession = shared_from_this()](const boost::system::error_code &errorCode, const size_t bytesWritten) {
+				// Keep connection session object alive while writing to SEND buffer by sharing another reference to this session
 				if (errorCode.failed()) {
 					sharedConnectionSession->terminateSession(errorCode);
 					return;
@@ -80,12 +79,11 @@ namespace chat {
 
 	void ClientSession::readNextMessageHeader() {
 		// Keep connection session object alive while reading from RECEIVE buffer
-		const std::shared_ptr<ClientSession> sharedConnectionSession = shared_from_this();
-
 		boost::asio::async_read(
 			socket_,
 			boost::asio::buffer(&receivedMessageHeader_, sizeof(Message::Header)),
-			[sharedConnectionSession](const boost::system::error_code &errorCode, const size_t bytesRead) {
+			[sharedConnectionSession = shared_from_this()
+			](const boost::system::error_code &errorCode, const size_t bytesRead) {
 				if (errorCode.failed()) {
 					sharedConnectionSession->terminateSession(errorCode);
 					return;
@@ -108,20 +106,24 @@ namespace chat {
 	}
 
 	void ClientSession::readMessageBody() {
-		const std::shared_ptr<ClientSession> sharedConnectionSession = shared_from_this();
-		receivedMessageBody_.resize(sharedConnectionSession->receivedMessageHeader_.bodyLength);
+		// Resize singleton buffer (will reallocate new heap storage and default initialize, so std::move is a safe op)
+		receivedMessageBody_.resize(receivedMessageHeader_.bodyLength);
 
 		boost::asio::async_read(
 			socket_,
 			boost::asio::buffer(receivedMessageBody_.data(), receivedMessageBody_.size()),
-			[sharedConnectionSession](const boost::system::error_code &errorCode, const size_t bytesRead) {
+			[sharedConnectionSession = shared_from_this()
+			](const boost::system::error_code &errorCode, const size_t bytesRead) {
 				if (errorCode.failed()) {
 					sharedConnectionSession->terminateSession(errorCode);
 					return;
 				}
 
-				std::string text = std::string(sharedConnectionSession->receivedMessageBody_.begin(), sharedConnectionSession->receivedMessageBody_.end());
-				std::clog << "Session " << sharedConnectionSession->id_ << ": read body, " << bytesRead << " bytes ==> " << text << "\n";
+				const std::string text = std::string(sharedConnectionSession->receivedMessageBody_.begin(),
+				                                     sharedConnectionSession->receivedMessageBody_.end());
+
+				std::clog << "Session " << sharedConnectionSession->id_ << ": read body, " << bytesRead << " bytes ==> " << text
+						<< "\n";
 
 
 				// Create Message and notify room
@@ -159,5 +161,6 @@ namespace chat {
 
 		room_.removeClientSession(id_);
 	}
+
 	// ========================================================================
 }

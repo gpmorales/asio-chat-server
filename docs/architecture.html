@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>asio_server · architecture</title>
+<style>
+  body { margin:0; font-family: Inter, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color:#1d2939;
+         background:#f7f8fa; background-image: radial-gradient(#dde1e7 1px, transparent 1px); background-size:20px 20px; }
+  main { max-width:1060px; margin:32px auto; padding:0 20px; }
+  h1 { font-size:20px; font-weight:650; margin:0 0 4px; }
+  p { margin:0 0 20px; color:#667085; font-size:13px; }
+  svg { width:100%; height:auto; display:block; }
+</style>
+</head>
+<body>
+<main>
+  <h1>asio_server — architecture</h1>
+  <p>Client A sends one message. The Room relays it to Clients B and C.</p>
+  <svg id="d" viewBox="0 0 1020 620" xmlns="http://www.w3.org/2000/svg"></svg>
+</main>
+<script>
+const NS = "http://www.w3.org/2000/svg", svg = document.getElementById("d");
+const BLUE = "#3b6ef5", GREY = "#98a2b3", PURPLE = "#7c3aed", INK = "#1d2939", MUTED = "#667085", LINE = "#667085";
+
+function el(name, attrs, parent = svg) {
+  const e = document.createElementNS(NS, name);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  parent.appendChild(e);
+  return e;
+}
+function text(x, y, s, a = {}) {
+  const t = el("text", { x, y, "font-size":12, fill:MUTED, ...a });
+  t.textContent = s;
+  return t;
+}
+
+const defs = el("defs", {});
+const m = el("marker", { id:"arrow", viewBox:"0 0 10 10", refX:9, refY:5, markerWidth:7, markerHeight:7, orient:"auto-start-reverse" }, defs);
+el("path", { d:"M0,0 L10,5 L0,10 z", fill:LINE }, m);
+const sh = el("filter", { id:"shadow", x:"-10%", y:"-10%", width:"120%", height:"140%" }, defs);
+el("feDropShadow", { dx:0, dy:1, stdDeviation:1.5, "flood-color":"#101828", "flood-opacity":0.08 }, sh);
+
+// Card: white box with a thin colored top edge.
+function card(x, y, w, h, color, title, sub) {
+  const g = el("g", { filter:"url(#shadow)" });
+  el("rect", { x, y, width:w, height:h, rx:8, fill:"#fff", stroke:"#d0d5dd" }, g);
+  el("path", { d:`M${x+8},${y} H${x+w-8} Q${x+w},${y} ${x+w},${y+8} V${y+4} H${x} V${y+8} Q${x},${y} ${x+8},${y} z`, fill:color }, g);
+  text(x + 16, y + 28, title, { "font-size":14, "font-weight":650, fill:INK });
+  sub.forEach((s, i) => text(x + 16, y + 48 + i * 17, s, { "font-family":"SFMono-Regular, Menlo, monospace", "font-size":11 }));
+}
+
+function arrow(points, label, lx, ly, anchor = "middle") {
+  el("polyline", { points:points.map(p => p.join(",")).join(" "), fill:"none", stroke:LINE, "stroke-width":1.5, "marker-end":"url(#arrow)" });
+  if (label) {
+    const t = text(lx, ly, label, { "font-size":11.5, fill:"#475467", "text-anchor":anchor });
+    const b = t.getBBox();
+    // label background, drawn under the text so the line does not run through it
+    const bg = el("rect", { x:b.x - 4, y:b.y - 2, width:b.width + 8, height:b.height + 4, rx:3, fill:"#f7f8fa" });
+    svg.insertBefore(bg, t);
+  }
+}
+
+// ── server process container
+el("rect", { x:280, y:60, width:700, height:420, rx:12, fill:"#fff", "fill-opacity":0.6, stroke:"#c7ccd5", "stroke-dasharray":"6 4" });
+text(300, 86, "chat_server  ·  one io_context event loop, one thread", { "font-size":12, "font-weight":600, fill:"#475467" });
+
+// ── rows
+const W = 220, H = 64, ROWS = [200, 290, 380], CX = 40, SX = 330;
+const names = ["A", "B", "C"];
+names.forEach((n, i) => {
+  card(CX, ROWS[i], 170, H, GREY, `Client ${n}`, ["send_message.sh"]);
+  card(SX, ROWS[i], W, H, BLUE, `ClientSession ${n}`, ["socket · send queue"]);
+});
+card(SX, 104, W, H - 4, BLUE, "Server", ["async_accept on :8080"]);
+card(720, 257, 230, 110, PURPLE, "Room", ["clientSessionsById_", "sendMessageToAllClients()", "skips the sender"]);
+
+const mid = i => ROWS[i] + H / 2;
+
+// ① accept and join
+arrow([[SX + W / 2, 164], [SX + W / 2, ROWS[0]]], "① accept", SX + W / 2 + 10, 186, "start");
+arrow([[SX + W, 134], [835, 134], [835, 257]], "addClientSession()", 690, 138);
+
+// ② A sends
+arrow([[210, mid(0)], [SX, mid(0)]], "② header, body", 270, mid(0) + 4);
+
+// ③ session hands the message to the room
+arrow([[SX + W, mid(0)], [625, mid(0)], [625, 290], [720, 290]], "③ deliver", 625, mid(0) + 4);
+
+// ④ room fans out
+arrow([[720, mid(1)], [SX + W, mid(1)]], "④ sendMessage()", 635, mid(1) + 4);
+arrow([[720, 350], [645, 350], [645, mid(2)], [SX + W, mid(2)]], "④ sendMessage()", 645, mid(2) + 4);
+
+// ⑤ sessions write to their clients
+arrow([[SX, mid(1)], [210, mid(1)]], "⑤ async_write", 270, mid(1) + 4);
+arrow([[SX, mid(2)], [210, mid(2)]], "⑤ async_write", 270, mid(2) + 4);
+
+// ── message frame
+const FX = 86, FY = 548, U = 8;   // 8 px per byte
+text(FX, FY - 16, "One message on the wire: 80-byte header, then the body", { "font-size":13, "font-weight":650, fill:INK });
+const fields = [
+  ["magic", 4, "#dbe6fe"], ["pad", 4, "#eef0f3"], ["id", 16, "#dbe6fe"], ["roomId", 16, "#dbe6fe"],
+  ["senderId", 16, "#dbe6fe"], ["createdAt", 8, "#dbe6fe"], ["bodyLength", 8, "#dbe6fe"], ["reserved", 8, "#eef0f3"],
+  ["body (bodyLength bytes)", 26, "#e9e1fd"],
+];
+let x = FX, off = 0;
+fields.forEach(([name, n, fill], i) => {
+  const w = n * U;
+  el("rect", { x, y:FY, width:w, height:40, fill, stroke:"#fff", "stroke-width":2 });
+  text(x + w / 2, FY + 24, name, { "font-size":11, fill:INK, "text-anchor":"middle" });
+  text(x, FY + 58, String(off), { "font-size":10.5, "text-anchor":"middle" });
+  x += w; off += n;
+});
+el("rect", { x:FX, y:FY, width:x - FX, height:40, rx:6, fill:"none", stroke:"#d0d5dd" });
+</script>
+</body>
+</html>

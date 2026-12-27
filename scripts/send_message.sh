@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Sends one chat Message (80-byte Header + body) to the server with netcat.
+# Opens one connection to the server with netcat, then sends one chat Message
+# (80-byte Header + body) for each line you type. Ctrl-D closes the connection.
 #
-# Usage: scripts/send_message.sh "hello"
+# Usage: scripts/send_message.sh
 #
 # Header layout (sizeof(Message::Header) == 80, little-endian, as on this Mac):
 #   offset  0: magicNumber  uint32  0xCAFEBABE   (+4 bytes padding)
@@ -19,8 +20,6 @@ set -euo pipefail
 HOST="localhost"
 PORT=8080
 
-body="${1:-hello}"
-
 # Writes the number $1 as $2 little-endian bytes.
 le() {
 	local value=$1 count=$2 i
@@ -35,13 +34,24 @@ zeros() {
 	head -c "$1" /dev/zero
 }
 
-{
+# Writes one Message with body $1.
+send_message() {
+	local body=$1
+	# Byte count, not character count, so non-ASCII text gets the right bodyLength
+	local length
+	length=$(printf '%s' "$body" | LC_ALL=C wc -c | tr -d ' ')
+
 	le 0xCAFEBABE 4; zeros 4     # magicNumber + padding
 	zeros 16                     # id
 	zeros 16                     # roomId
 	zeros 16                     # senderId
 	le "$(date +%s)" 8           # createdAt
-	le "${#body}" 8              # bodyLength
+	le "$length" 8               # bodyLength
 	zeros 8                      # reserved[6] + padding
 	printf '%s' "$body"          # body
-} | nc -w 1 "$HOST" "$PORT"
+}
+
+echo "Connected to $HOST:$PORT. Type a message, then press Enter. Ctrl-D quits." >&2
+while IFS= read -r line; do
+	send_message "$line"
+done | nc "$HOST" "$PORT"
