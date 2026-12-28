@@ -1,10 +1,11 @@
-#include "chat/room.hpp"
+#include "../include/chat/room/room.hpp"
 #include "../include/chat/session/session_interface.hpp"
+#include "chat/session/client_session.hpp"
 #include "chat/util/byte_buffer.hpp"
 
 namespace chat {
 
-	void Room::sendMessageToAllClients(std::optional<boost::uuids::uuid> originatingSessionId , const Message& message) {
+	void Room::notifyAll(const session::AnyMessage& message, std::optional<boost::uuids::uuid> originatingSessionId) {
 		// Makes a single shared ptr for the message byte buffer so all Sessions hold references to the SAME queue of byte buffers
 
 		// Note that by passing the shared message buffer by value, the reference count gets incremented by 1 for each
@@ -22,12 +23,11 @@ namespace chat {
 		}
 	}
 
-	void Room::addClientSession(std::shared_ptr<ClientSession> clientSession) {
-		// The session handle is moved from the caller to the map. A move changes no reference count.
+	void Room::addClientSession(std::shared_ptr<session::ClientSession> clientSession) {
+		// The session handle is moved from the caller to the map (a Move does not alter the reference count)
 		const boost::uuids::uuid clientSessionId = clientSession->getClientSessionId();
 		if (!clientSessionsById_.contains(clientSessionId)) {
 			clientSessionsById_[clientSessionId] = std::move(clientSession);
-			clientSessionsById_[clientSessionId].get()->startReadingMessages();
 		}
 	}
 

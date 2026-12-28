@@ -15,51 +15,89 @@
 
 namespace chat::message {
 
-	class ChatMessage {
-		std::vector<uint8_t> content_{};
-	public:
-
-		// This forces clients to create fire-and-forget like messages, avoiding expensive and accidental copies
-		// As for the body field, despite 'body' being a rvalue reference TYPE, the expression itself is named (lvalue)
-		// We must cast it using 'std::move' so it becomes a 'rvalue expression' and the move ctor can be invoked by std::vector
-		ChatMessage(std::vector<uint8_t>&& content) : content_(std::move(content)) {}
-
-		const uint8_t* getBodyByteData() {
-			return this->content_.data();
-		}
-
-		std::size_t getContentSize() const {
-			return this->content_.size();
-		}
-
-		// Hand over to ASIO so on read() it will populate the roomId which this mutable buffer container encapsulates
-		boost::asio::mutable_buffer contentBuffer(size_t contentSize) {
-			content_.resize(contentSize);
-			return boost::asio::buffer(content_.data(), content_.size());
-		}
-	};
-
+	/*
+	 * Client requests to join a Room
+	 */
 	class JoinMessage {
+		static constexpr size_t WIRE_SIZE = 16;
 		boost::uuids::uuid roomId_{};
+
 	public:
-		boost::asio::mutable_buffer roomIdBuffer() {
-			return boost::asio::buffer(roomId_.begin(), roomId_.size());
+		static std::optional<JoinMessage> parseFrom(const std::vector<uint8_t>& bytes) {
+			if (bytes.size() != WIRE_SIZE) {
+				return std::nullopt;
+			}
+			JoinMessage message;
+			std::memcpy(message.roomId_.data(), bytes.data(), WIRE_SIZE);
+			return message;
 		}
 	};
 
+	/*
+	 * Client requests to leave a Room
+	 */
 	class LeaveMessage {
+		static constexpr size_t WIRE_SIZE = 16;
 		boost::uuids::uuid roomId_{};
+
 	public:
-		boost::asio::mutable_buffer roomIdBuffer() {
-			return boost::asio::buffer(roomId_.begin(), roomId_.size());
+		static std::optional<LeaveMessage> parseFrom(const std::vector<uint8_t>& bytes) {
+			if (bytes.size() != WIRE_SIZE) {
+				return std::nullopt;
+			}
+			LeaveMessage message;
+			std::memcpy(message.roomId_.data(), bytes.data(), WIRE_SIZE);
+			return message;
 		}
 	};
 
-	class IdentifyMessage {
+	/*
+	 * Client requests to establish session, must identify themselves first
+	 */
+	class IdentityMessage {
+		// TODO add clientToken field
+		size_t nameLength_{};
 		std::string name_;
+
 	public:
-		boost::asio::mutable_buffer nameBuffer(size_t nameLength) {
-			return boost::asio::buffer(name_.data(), nameLength);
+		static std::optional<IdentityMessage> parseFrom(const std::vector<uint8_t>& bytes) {
+			IdentityMessage message;
+			std::memcpy(&message.nameLength_, bytes.data(), sizeof(size_t));
+
+			if (message.nameLength_ != bytes.size() - sizeof(size_t)) {
+				return std::nullopt;
+			}
+
+			std::memcpy(message.name_.data(), bytes.data(), message.nameLength_);
+			return message;
 		}
 	};
+
+	/*
+	 * Client sends utf8 encoded content to a Room
+	 */
+	class ChatMessage {
+		boost::uuids::uuid roomId_{};
+		size_t textLength_{};
+		std::string text_{};
+
+	public:
+		static std::optional<ChatMessage> parseFrom(const std::vector<uint8_t>& bytes) {
+			ChatMessage message;
+			std::memcpy(message.roomId_.data(), bytes.data(), sizeof(boost::uuids::uuid));
+			std::memcpy(&message.textLength_, bytes.data(), sizeof(size_t));
+
+			if (message.textLength_ != bytes.size() - sizeof(size_t)) {
+				return std::nullopt;
+			}
+
+			std::memcpy(message.text_.data(), bytes.data(), message.textLength_);
+			return message;
+		}
+	};
+
+	/*
+	 * Server sends to Client to notify of successful handshake and that the Client is now in the Room
+	 */
+	class ReadyMessage {};
 }

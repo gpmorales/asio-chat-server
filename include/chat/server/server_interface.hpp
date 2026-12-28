@@ -1,6 +1,6 @@
 #pragma once
 
-namespace chat {
+namespace chat::server {
 
 	class ServerInterface {
 

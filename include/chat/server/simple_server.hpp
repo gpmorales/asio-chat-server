@@ -4,7 +4,7 @@
 #include <boost/asio.hpp>
 #include "server_interface.hpp"
 #include "../session/client_session.hpp"
-#include "chat/room.hpp"
+#include "../room/room.hpp"
 
 // A Server accepts client connections.
 // For each accepted connection, it creates a Session and gives it to a Room.
@@ -16,7 +16,7 @@
 // For now the only responsibility a Server must implement is accepting client TCP connections
 // and capturing the corresponding socket details
 
-namespace chat {
+namespace chat::server {
 
 	constexpr static uint64_t SERVER_PORT = 8080;
 
