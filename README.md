@@ -18,7 +18,7 @@ so a slow client never blocks the others.
 | `Server` | `src/server.cpp` | Listens on port 8080 with `async_accept`. Makes a `ClientSession` for each connection. |
 | `ClientSession` | `src/client_session.cpp` | Owns one client's socket. Reads messages from it and writes messages to it. |
 | `Room` | `src/room.cpp` | Holds the connected sessions. Sends each message to every session except the sender. |
-| `Message` | `include/chat/message.hpp` | A fixed 80-byte header plus a variable-length body. |
+| `Message` | `include/chat/message/message.hpp` | A fixed 80-byte header plus a variable-length body. |
 
 ### Message framing
 

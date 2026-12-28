@@ -4,7 +4,7 @@
 #include <optional>
 #include <unordered_map>
 #include <boost/uuid/uuid.hpp>
-#include "chat/message.hpp"
+#include "message/message.hpp"
 #include "util/uuid.hpp"
 
 // A Room is a server-side group of active Sessions (one Session = one connected client).

@@ -1,6 +1,6 @@
 #include <boost/asio.hpp>
 
-#include "chat/server.hpp"
+#include "../include/chat/server/server.hpp"
 
 int main() {
 	// main owns the event loop. It must outlive the Server, which holds a reference to it.

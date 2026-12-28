@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "chat/message.hpp"
+#include "../message/message.hpp"
 
 namespace chat::util {
 

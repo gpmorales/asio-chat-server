@@ -1,5 +1,5 @@
 #include "chat/room.hpp"
-#include "chat/client_session.hpp"
+#include "../include/chat/session/session_interface.hpp"
 #include "chat/util/byte_buffer.hpp"
 
 namespace chat {
@@ -23,8 +23,7 @@ namespace chat {
 	}
 
 	void Room::addClientSession(std::shared_ptr<ClientSession> clientSession) {
-		// Pass by value increments the reference counter by 1 and std::move ensures we don't
-		// decrement the control block's reference counter when the handle is destroyed at the scope exit
+		// The session handle is moved from the caller to the map. A move changes no reference count.
 		const boost::uuids::uuid clientSessionId = clientSession->getClientSessionId();
 		if (!clientSessionsById_.contains(clientSessionId)) {
 			clientSessionsById_[clientSessionId] = std::move(clientSession);
