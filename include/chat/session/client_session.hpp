@@ -11,6 +11,7 @@
 #include "../message/message.hpp"
 #include "chat/message/message_header.hpp"
 #include "chat/room/room.hpp"
+#include "chat/util/byte_buffer.hpp"
 #include "chat/util/uuid.hpp"
 
 
@@ -65,6 +66,8 @@ namespace chat::session {
 			}
 
 			sendQueue_.push(std::move(sharedMessageBuffer));
+
+			// Enforce ONE-WRITE-AT-A-TIME policy by only processing the queue with single element
 			if (sendQueue_.size() == 1) {
 				sendNextMessage();
 			}
@@ -73,7 +76,6 @@ namespace chat::session {
 		boost::uuids::uuid getClientSessionId() const override {
 			return id_;
 		}
-
 
 	private:
 
@@ -98,7 +100,7 @@ namespace chat::session {
 				boost::asio::buffer(&receivedMessageHeader_, sizeof(message::Header)),
 				[sharedClientSession = shared_from_this(), isInitialIdentification] (const boost::system::error_code &errorCode, const size_t bytesRead) {
 					try {
-						if (checkErrorCode(errorCode)) {
+						if (hasIoError(errorCode)) {
 							sharedClientSession->terminateSession(errorCode);
 							return;
 						}
@@ -136,7 +138,7 @@ namespace chat::session {
 		 * @param messageType
 		 * @param messageLength
 		 */
-		void receiveMessageBody(message::MessageType messageType, const size_t messageLength) {
+		void receiveMessageBody(const message::MessageType messageType, const size_t messageLength) {
 			if (messageLength > message::MAX_MESSAGE_BODY_SIZE) {
 				terminateSession(
 					boost::system::errc::make_error_code(boost::system::errc::bad_message),
@@ -152,7 +154,7 @@ namespace chat::session {
 				boost::asio::mutable_buffer(receivedMessageBody_.data(), receivedMessageBody_.size()),
 				[sharedClientSession = shared_from_this(), messageType] (const boost::system::error_code &errorCode, const size_t bytesRead) {
 					try {
-						if (checkErrorCode(errorCode)) {
+						if (hasIoError(errorCode)) {
 							sharedClientSession->terminateSession(errorCode);
 							return;
 						}
@@ -161,14 +163,14 @@ namespace chat::session {
 						// Begin reading the next header on successful read of Message body from the Client
 						sharedClientSession->receiveMessageHeader(false);
 
-						} catch (const std::exception& ex) {
+					} catch (const std::exception &ex) {
 						sharedClientSession->terminateSession(errorCode, ex.what());
 					}
 				}
 			);
 		}
 
-		void processMessageBody(message::MessageType messageType) {
+		void processMessageBody(const message::MessageType messageType) {
 			const boost::uuids::uuid originatingClientSessionId = getClientSessionId();
 			const std::vector<uint8_t>& receivedMessageBytes = receivedMessageBody_;
 
@@ -198,21 +200,22 @@ namespace chat::session {
 					if (hasClientIdentified_) {
 						terminateSession(
 							boost::system::errc::make_error_code(boost::system::errc::protocol_error),
-							"Client self IDENTITY message did not include auth token, rejecting session"
+							"client has already completed identity handshake, rejecting session"
 						);
 					}
 					if (auto *identityMessage = std::get_if<message::IdentityMessage>(&clientMessage.value())) {
 						clientToken_ = identityMessage->getClientToken();
 						hasClientIdentified_ = true;
+						acknowledgeIdentityHandshake();
 					} else {
 						terminateSession(
 							boost::system::errc::make_error_code(boost::system::errc::bad_message),
-							"Client self IDENTITY message did not include auth token, rejecting session"
+							"client identification request did not include auth token, rejecting session"
 						);
 					}
 					break;
 				default:
-					std::cerr << "Received unexpected Client message body of type '" << message::toName(messageType) << "'\n";
+					std::cerr << "Received unexpected Client message type '" << message::toName(messageType) << "'\n";
 			}
 		}
 
@@ -226,19 +229,23 @@ namespace chat::session {
 				socket_,
 				boost::asio::buffer(messageByteBuffer.data(), messageByteBuffer.size()),
 				[sharedClientSession = shared_from_this()] (const boost::system::error_code &errorCode, const size_t bytesWritten) {
-					// Keep connection session object alive while writing to SEND buffer by sharing another reference to this session
-					if (errorCode) {
-						sharedClientSession->terminateSession(errorCode);
-						return;
-					}
+					try {
+						// Keep connection session object alive while writing to SEND buffer by sharing another reference to this session
+						if (hasIoError(errorCode)) {
+							return;
+						}
 
-					// Remove the front message from the queue since by this point we have completed writing all bytes to the SEND buffer
-					sharedClientSession->sendQueue_.pop();
+						// Remove the front message from the queue since by this point we have completed writing all bytes to the SEND buffer
+						sharedClientSession->sendQueue_.pop();
 
-					// Assuming this method is invoked at most once at any given moment, we can start trying to write the next
-					// message on the queue to the SEND buffer. sendNextMessage() will use this method as its recursive callback.
-					if (!sharedClientSession->sendQueue_.empty()) {
-						sharedClientSession->sendNextMessage();
+						// Assuming this method is invoked at most once at any given moment, we can start trying to write the next
+						// message on the queue to the SEND buffer. sendNextMessage() will use this method as its recursive callback.
+						if (!sharedClientSession->sendQueue_.empty()) {
+							sharedClientSession->sendNextMessage();
+						}
+
+					} catch (const std::exception& ex) {
+						sharedClientSession->terminateSession(errorCode, ex.what());
 					}
 				}
 			);
@@ -268,7 +275,13 @@ namespace chat::session {
 			room_.removeClientSession(id_);
 		}
 
-		static bool checkErrorCode(const boost::system::error_code& errorCode) {
+		void acknowledgeIdentityHandshake() {
+			std::shared_ptr<const std::vector<uint8_t>> readyMessage =
+				std::make_shared<const std::vector<uint8_t>>(util::buildServerMessageByteBuffer(message::ReadyMessage{}));
+			sendMessage(readyMessage);
+		}
+
+		static bool hasIoError(const boost::system::error_code& errorCode) {
 			if (errorCode == boost::asio::error::eof) {
 				std::cout << "Client closed the connection\n";
 				return true;

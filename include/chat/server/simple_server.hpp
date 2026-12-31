@@ -61,5 +61,8 @@ namespace chat::server {
 				}
 			);
 		}
+
+	private:
+
 	};
 }

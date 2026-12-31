@@ -1,7 +1,6 @@
 #pragma once
 
 #include <memory>
-#include <optional>
 #include <unordered_map>
 #include <boost/uuid/uuid.hpp>
 #include "../util/uuid.hpp"
@@ -31,12 +30,16 @@ namespace chat {
 
 	public:
 
-		void notifyAll(const message::AnyMessage& message, std::optional<boost::uuids::uuid> originatingSessionId);
+		// Notify all clients of message originating from given Client
+		void notifyAll(const message::AnyMessage& message, boost::uuids::uuid originClientSessionId);
 
-		// Add a Session when a client requests to connect to a Room
+		// Notify all Clients in the room
+		void notifyAll(const message::AnyMessage& message);
+
+		// Add a Session when a Client requests to connect to a Room
 		void addClientSession(std::shared_ptr<session::ClientSession> clientSession);
 
-		// Remove a Session when a client's connections drops, or they leave the room
+		// Remove a Session when a Client's connections drops, or they leave the room
 		void removeClientSession(boost::uuids::uuid clientSessionId);
 	};
 }
