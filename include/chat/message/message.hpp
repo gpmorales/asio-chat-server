@@ -66,9 +66,9 @@ namespace chat::message {
 	 * Client requests to establish session, must identify themselves first
 	 */
 	class IdentityMessage {
+		boost::uuids::uuid clientToken_{};
 		size_t nameLength_{};
 		std::string name_;
-		boost::uuids::uuid clientToken_{};
 
 	public:
 		boost::uuids::uuid getClientToken() const {
@@ -77,14 +77,16 @@ namespace chat::message {
 
 		static std::optional<IdentityMessage> parseFrom(const std::vector<uint8_t> &bytes) {
 			IdentityMessage message;
-			std::memcpy(&message.nameLength_, bytes.data(), sizeof(size_t));
 
+			std::memcpy(message.clientToken_.data(), bytes.data(), sizeof(boost::uuids::uuid));
+
+			std::memcpy(&message.nameLength_, bytes.data() + sizeof(boost::uuids::uuid), sizeof(size_t));
 			if (message.nameLength_ != bytes.size() - sizeof(size_t)) {
 				return std::nullopt;
 			}
 
-			std::memcpy(message.name_.data(), bytes.data(), message.nameLength_);
-			std::memcpy(message.clientToken_.data(), bytes.data(), sizeof(boost::uuids::uuid));
+			std::memcpy(message.name_.data(), bytes.data() + sizeof(boost::uuids::uuid) + sizeof(size_t), message.nameLength_);
+
 			return message;
 		}
 	};
@@ -98,7 +100,11 @@ namespace chat::message {
 		std::string text_{};
 
 	public:
-		const char* getText() {
+		boost::uuids::uuid getRoomId() const {
+			return roomId_;
+		}
+
+		const char* getText() const {
 			return text_.data();
 		}
 
