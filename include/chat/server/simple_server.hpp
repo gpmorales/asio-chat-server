@@ -53,7 +53,7 @@ namespace chat::server {
 					Room& room = roomsById_.begin()->second;
 
 					// Create a shared reference that transfers the socket ownership and provides a Room reference
-					std::shared_ptr<ClientSession> clientSession = std::make_shared<ClientSession>(std::move(socket), room);
+					std::shared_ptr<session::ClientSession> clientSession = std::make_shared<session::ClientSession>(std::move(socket), room);
 					room.addClientSession(std::move(clientSession));
 
 					// Keep listening for more incoming client connections

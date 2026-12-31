@@ -2,16 +2,49 @@
 
 #include <cstring>
 
+#include "chat/message/message_header.hpp"
+
 namespace chat::util {
 
-	std::vector<std::uint8_t> buildMessageByteBuffer(const Message& message) {
+	template <class... Ts>
+	struct overloaded : Ts... { using Ts::operator()...; };
+
+	std::vector<std::uint8_t> buildServerMessageByteBuffer(const message::AnyMessage& message) {
 		std::vector<uint8_t> byteBuffer;
-		byteBuffer.resize(message.getTotalSize());
+		message::Header messageHeader = message::Header{};
 
-		const Message::Header messageHeader = message.getHeader();
-
-		std::memcpy(byteBuffer.data(), &messageHeader, sizeof(Message::Header));
-		std::memcpy(byteBuffer.data() + sizeof(Message::Header), message.getBodyByteData(), message.getBodySize());
+		std::visit(overloaded{
+			[&](const message::JoinMessage& joinMessage) {
+				byteBuffer.resize(sizeof(messageHeader) + sizeof(message::JoinMessage));
+				messageHeader.messageLength = sizeof(boost::uuids::uuid);
+				messageHeader.messageType = message::MessageType::USER_JOINED;
+				std::memcpy(byteBuffer.data(), &messageHeader, sizeof(message::Header));
+				std::memcpy(byteBuffer.data(), joinMessage.getRoomId().data(), sizeof(boost::uuids::uuid));
+			},
+			[&](const message::LeaveMessage& leaveMessage) {
+				byteBuffer.resize(sizeof(messageHeader) + sizeof(message::LeaveMessage));
+				messageHeader.messageLength = sizeof(boost::uuids::uuid);
+				messageHeader.messageType = message::MessageType::USER_LEFT;
+				std::memcpy(byteBuffer.data(), &messageHeader, sizeof(message::Header));
+				std::memcpy(byteBuffer.data(), leaveMessage.getRoomId().data(), sizeof(boost::uuids::uuid));
+			},
+			[&](const message::ChatMessage& chatMessage) {
+				byteBuffer.resize(sizeof(messageHeader) + chatMessage.getSize());
+				messageHeader.messageLength = chatMessage.getSize();
+				messageHeader.messageType = message::MessageType::CHAT_EVENT;
+				std::memcpy(byteBuffer.data(), &messageHeader, sizeof(message::Header));
+				std::memcpy(byteBuffer.data(), chatMessage.getText(), chatMessage.getTextLength());
+			},
+			[&](const message::ReadyMessage&) {
+				byteBuffer.resize(sizeof(messageHeader) + sizeof(message::ReadyMessage));
+				messageHeader.messageLength = sizeof(message::ReadyMessage);
+				messageHeader.messageType = message::MessageType::READY;
+				std::memcpy(byteBuffer.data(), &messageHeader, sizeof(message::Header));
+			},
+			[&](const message::IdentityMessage& ) {
+				throw std::logic_error("server should never be sending 'IDENTITY' type messages to Clients");
+			}
+		}, message);
 		return byteBuffer;
 	}
 

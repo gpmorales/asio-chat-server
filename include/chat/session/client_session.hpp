@@ -50,10 +50,18 @@ namespace chat::session {
 
 		ClientSession(boost::asio::ip::tcp::socket &&socket, Room &room) : socket_(std::move(socket)), room_(room) {}
 
+		void startReceivingMessages() override {
+			std::cout << "Waiting for Client identification handshake...\n";
+			receiveMessageHeader(true);
+		}
+
 		void sendMessage(std::shared_ptr<const std::vector<uint8_t>> sharedMessageBuffer) override {
 			// Transfer ownership of the shared_ptr container to the 'sendQueue' to prevent a reference count decrement at scope exit
 			if (!hasClientIdentified_) {
-
+				terminateSession(
+					boost::system::errc::make_error_code(boost::system::errc::protocol_error),
+					"client identification handshake has not been completed, rejecting request to send message"
+				);
 			}
 
 			sendQueue_.push(std::move(sharedMessageBuffer));
@@ -62,14 +70,10 @@ namespace chat::session {
 			}
 		}
 
-		void awaitIdentification() override {
-			std::cout << "Waiting for Client identification handshake...\n";
-			awaitMessageHeader(true);
-		}
-
 		boost::uuids::uuid getClientSessionId() const override {
 			return id_;
 		}
+
 
 	private:
 
@@ -79,11 +83,11 @@ namespace chat::session {
 		 *
 		 * @param isInitialIdentification
 		 */
-		void awaitMessageHeader(bool isInitialIdentification) {
+		void receiveMessageHeader(bool isInitialIdentification) {
 			if (!isInitialIdentification && !hasClientIdentified_) {
 				terminateSession(
 					boost::system::errc::make_error_code(boost::system::errc::protocol_error),
-					"client identification has not been completed, rejecting request to wait for new messages"
+					"client identification handshake has not been completed, rejecting request to wait for new messages"
 				);
 				return;
 			}
@@ -94,7 +98,7 @@ namespace chat::session {
 				boost::asio::buffer(&receivedMessageHeader_, sizeof(message::Header)),
 				[sharedClientSession = shared_from_this(), isInitialIdentification] (const boost::system::error_code &errorCode, const size_t bytesRead) {
 					try {
-						if (checkIoError(errorCode)) {
+						if (checkErrorCode(errorCode)) {
 							sharedClientSession->terminateSession(errorCode);
 							return;
 						}
@@ -117,9 +121,9 @@ namespace chat::session {
 							return;
 						}
 
-						sharedClientSession->awaitMessageBody(messageHeader.messageType, messageHeader.messageLength_);
+						sharedClientSession->receiveMessageBody(messageHeader.messageType, messageHeader.messageLength);
 
-					} catch (const std::runtime_error &ex) {
+					} catch (const std::exception& ex) {
 						sharedClientSession->terminateSession(errorCode, ex.what());
 					}
 				}
@@ -132,7 +136,7 @@ namespace chat::session {
 		 * @param messageType
 		 * @param messageLength
 		 */
-		void awaitMessageBody(message::MessageType messageType, const size_t messageLength) {
+		void receiveMessageBody(message::MessageType messageType, const size_t messageLength) {
 			if (messageLength > message::MAX_MESSAGE_BODY_SIZE) {
 				terminateSession(
 					boost::system::errc::make_error_code(boost::system::errc::bad_message),
@@ -146,18 +150,18 @@ namespace chat::session {
 			boost::asio::async_read(
 				socket_,
 				boost::asio::mutable_buffer(receivedMessageBody_.data(), receivedMessageBody_.size()),
-				[sharedClientSession = shared_from_this(), messageType](const boost::system::error_code &errorCode, const size_t bytesRead) {
+				[sharedClientSession = shared_from_this(), messageType] (const boost::system::error_code &errorCode, const size_t bytesRead) {
 					try {
-						if (checkIoError(errorCode)) {
+						if (checkErrorCode(errorCode)) {
 							sharedClientSession->terminateSession(errorCode);
 							return;
 						}
 						sharedClientSession->processMessageBody(messageType);
 
 						// Begin reading the next header on successful read of Message body from the Client
-						sharedClientSession->awaitMessageHeader(false);
+						sharedClientSession->receiveMessageHeader(false);
 
-						} catch (const std::runtime_error& ex) {
+						} catch (const std::exception& ex) {
 						sharedClientSession->terminateSession(errorCode, ex.what());
 					}
 				}
@@ -212,23 +216,16 @@ namespace chat::session {
 			}
 		}
 
-
 		/*
 			This callback is invoked when ALL bytes are successfully written to the SEND buffer (no partial writes)
 			Can also be invoked when the client disconnects, returning an error code that we must handle.
 		 */
 		void sendNextMessage() {
-			// The byte buffer is populated with the entire Message -> [messageHeader..., messageBody]
-			// This is a reference to the queue element, it will survive the scope of this function (only the address container is destroyed)
 			const std::vector<uint8_t> &messageByteBuffer = *sendQueue_.front();
-
-			// This callback is invoked when ALL bytes are successfully written to the SEND buffer (no partial writes)
-			// Can also be invoked when the client disconnects, returning an error code that we must handle.
 			boost::asio::async_write(
 				socket_,
 				boost::asio::buffer(messageByteBuffer.data(), messageByteBuffer.size()),
-				[sharedClientSession = shared_from_this()](const boost::system::error_code &errorCode,
-				                                           const size_t bytesWritten) {
+				[sharedClientSession = shared_from_this()] (const boost::system::error_code &errorCode, const size_t bytesWritten) {
 					// Keep connection session object alive while writing to SEND buffer by sharing another reference to this session
 					if (errorCode) {
 						sharedClientSession->terminateSession(errorCode);
@@ -271,7 +268,7 @@ namespace chat::session {
 			room_.removeClientSession(id_);
 		}
 
-		static bool checkIoError(const boost::system::error_code& errorCode) {
+		static bool checkErrorCode(const boost::system::error_code& errorCode) {
 			if (errorCode == boost::asio::error::eof) {
 				std::cout << "Client closed the connection\n";
 				return true;

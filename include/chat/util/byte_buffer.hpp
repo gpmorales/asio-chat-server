@@ -8,6 +8,6 @@
 namespace chat::util {
 
 	// Copies a Message into one contiguous byte buffer: [Header bytes..., body bytes...]
-	std::vector<std::uint8_t> buildMessageByteBuffer(const Message& message);
+	std::vector<std::uint8_t> buildServerMessageByteBuffer(const Message& message);
 
 }

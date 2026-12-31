@@ -11,7 +11,7 @@ namespace chat::message {
 		constexpr static uint32_t MAGIC_NUMBER = 0xCAFEBABE;
 
 		uint32_t magicNumber = MAGIC_NUMBER;
-		size_t messageLength_{};
+		size_t messageLength{};
 		MessageType messageType;
 	};
 
