@@ -3,16 +3,12 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
-#include <variant>
 #include <boost/uuid/uuid.hpp>
 #include "../util/uuid.hpp"
-#include "chat/message/message.hpp"
+#include "../include/chat/message/message.hpp"
 
 namespace chat::session {
 	class ClientSession;
-	using AnyMessage =
-	std::variant<message::JoinMessage, message::ChatMessage, message::LeaveMessage, message::ReadyMessage,
-		message::IdentityMessage>;
 }
 
 // A Room is a server-side group of active Sessions (one Session = one connected client).
@@ -35,7 +31,7 @@ namespace chat {
 
 	public:
 
-		void notifyAll(const session::AnyMessage& message, std::optional<boost::uuids::uuid> originatingSessionId);
+		void notifyAll(const message::AnyMessage& message, std::optional<boost::uuids::uuid> originatingSessionId);
 
 		// Add a Session when a client requests to connect to a Room
 		void addClientSession(std::shared_ptr<session::ClientSession> clientSession);

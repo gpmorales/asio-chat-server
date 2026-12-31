@@ -4,6 +4,8 @@
 #include <boost/asio/buffer.hpp>
 #include <boost/uuid/uuid.hpp>
 
+#include "message_type.hpp"
+
 // A Message is one unit of data sent between the server and a client.
 //
 // TCP (Transmission Control Protocol) carries only bytes, so a Message has two parts:
@@ -14,6 +16,8 @@
 // how many body bytes to read next.
 
 namespace chat::message {
+
+	static constexpr size_t MAX_MESSAGE_BODY_SIZE = 1024;
 
 	/*
 	 * Client requests to join a Room
@@ -55,9 +59,9 @@ namespace chat::message {
 	 * Client requests to establish session, must identify themselves first
 	 */
 	class IdentityMessage {
-		// TODO add clientToken field
 		size_t nameLength_{};
 		std::string name_;
+		boost::uuids::uuid clientToken_{};
 
 	public:
 		static std::optional<IdentityMessage> parseFrom(const std::vector<uint8_t>& bytes) {
@@ -69,7 +73,12 @@ namespace chat::message {
 			}
 
 			std::memcpy(message.name_.data(), bytes.data(), message.nameLength_);
+			std::memcpy(message.clientToken_.data(), bytes.data(), sizeof(boost::uuids::uuid));
 			return message;
+		}
+
+		boost::uuids::uuid getClientToken() const {
+			return clientToken_;
 		}
 	};
 
@@ -100,4 +109,29 @@ namespace chat::message {
 	 * Server sends to Client to notify of successful handshake and that the Client is now in the Room
 	 */
 	class ReadyMessage {};
+
+
+	using AnyMessage = std::variant<JoinMessage, ChatMessage, LeaveMessage, ReadyMessage, IdentityMessage>;
+
+
+	/**
+	 *
+	 * @param messageType
+	 * @param bytes
+	 * @return
+	 */
+	static std::optional<AnyMessage> parseMessage(const std::vector<uint8_t> &bytes, MessageType messageType) {
+		switch (messageType) {
+			case MessageType::IDENTITY:
+				return IdentityMessage::parseFrom(bytes);
+			case MessageType::JOIN:
+				return JoinMessage::parseFrom(bytes);
+			case MessageType::LEAVE:
+				return LeaveMessage::parseFrom(bytes);
+			case MessageType::CHAT_SEND:
+				return ChatMessage::parseFrom(bytes);
+			default:
+				return std::nullopt;
+		};
+	}
 }
