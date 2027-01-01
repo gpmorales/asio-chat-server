@@ -1,9 +1,10 @@
-#include "../include/chat/room/room.hpp"
-#include "../include/chat/session/session_interface.hpp"
+#include "../../include/chat/room/room.hpp"
+#include "../../include/chat/session/session_interface.hpp"
 #include "chat/session/client_session.hpp"
 #include "chat/util/byte_buffer.hpp"
 
 namespace chat {
+
 	void Room::notifyAll(const message::AnyMessage &message, boost::uuids::uuid originClientSessionId) {
 		// Makes a single shared ptr for the message byte buffer so all Sessions hold references to the SAME queue of byte buffers
 
@@ -11,8 +12,7 @@ namespace chat {
 		// receiving client session (the originating session is skipped), which leaves us with 1 + # of receiving sessions for the counter
 
 		// buildMessageByteBuffer returns a temp (prvalue), so make_shared() uses transfers ownership of the vector handle via move ctor
-		std::shared_ptr<const std::vector<uint8_t>> sharedMessageBuffer =
-			std::make_shared<const std::vector<uint8_t>>(util::buildServerMessageByteBuffer(message));
+		auto sharedMessageBuffer =std::make_shared<const std::vector<uint8_t>>(util::buildServerMessageByteBuffer(message));
 
 		for (const auto &[_, clientSession]: clientSessionsById_) {
 			// skip the originating session id to prevent sending the message back to the client
@@ -23,8 +23,8 @@ namespace chat {
 	}
 
 	void Room::notifyAll(const message::AnyMessage &message) {
-		std::shared_ptr<const std::vector<uint8_t>> sharedMessageBuffer =
-			std::make_shared<const std::vector<uint8_t>>(util::buildServerMessageByteBuffer(message));
+		auto sharedMessageBuffer = std::make_shared<const std::vector<uint8_t>>(util::buildServerMessageByteBuffer(message));
+
 		for (const auto &[_, clientSession]: clientSessionsById_) {
 			clientSession->sendMessage(sharedMessageBuffer);
 		}
@@ -44,4 +44,5 @@ namespace chat {
 		auto shared_ptr = clientSessionsById_.at(clientSessionId);
 		clientSessionsById_.erase(clientSessionId);
 	}
+
 }

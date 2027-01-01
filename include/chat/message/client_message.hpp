@@ -3,8 +3,10 @@
 #include <vector>
 #include <boost/asio/buffer.hpp>
 #include <boost/uuid/uuid.hpp>
-
 #include "message_type.hpp"
+#include <variant>
+
+#include "server_message.hpp"
 
 // A Message is one unit of data sent between the server and a client.
 //
@@ -16,13 +18,13 @@
 // how many body bytes to read next.
 
 namespace chat::message {
+
 	static constexpr size_t MAX_MESSAGE_BODY_SIZE = 1024;
 
 	/*
 	 * Client requests to join a Room
 	 */
 	class JoinMessage {
-		static constexpr size_t WIRE_SIZE = 16;
 		boost::uuids::uuid roomId_{};
 
 	public:
@@ -31,11 +33,12 @@ namespace chat::message {
 		}
 
 		static std::optional<JoinMessage> parseFrom(const std::vector<uint8_t> &bytes) {
-			if (bytes.size() != WIRE_SIZE) {
+			if (bytes.size() != sizeof(roomId_)) {
 				return std::nullopt;
 			}
+
 			JoinMessage message;
-			std::memcpy(message.roomId_.data(), bytes.data(), WIRE_SIZE);
+			std::memcpy(message.roomId_.data(), bytes.data(), sizeof(roomId_));
 			return message;
 		}
 	};
@@ -44,7 +47,6 @@ namespace chat::message {
 	 * Client requests to leave a Room
 	 */
 	class LeaveMessage {
-		static constexpr size_t WIRE_SIZE = 16;
 		boost::uuids::uuid roomId_{};
 
 	public:
@@ -53,11 +55,13 @@ namespace chat::message {
 		}
 
 		static std::optional<LeaveMessage> parseFrom(const std::vector<uint8_t> &bytes) {
-			if (bytes.size() != WIRE_SIZE) {
+			if (bytes.size() != sizeof(roomId_)) {
 				return std::nullopt;
 			}
+
 			LeaveMessage message;
-			std::memcpy(message.roomId_.data(), bytes.data(), WIRE_SIZE);
+			std::memcpy(message.roomId_.data(), bytes.data(), sizeof(roomId_));
+
 			return message;
 		}
 	};
@@ -65,7 +69,7 @@ namespace chat::message {
 	/*
 	 * Client requests to establish session, must identify themselves first
 	 */
-	class IdentityMessage {
+	class IdentifyMessage {
 		boost::uuids::uuid clientToken_{};
 		size_t nameLength_{};
 		std::string name_;
@@ -75,18 +79,23 @@ namespace chat::message {
 			return clientToken_;
 		}
 
-		static std::optional<IdentityMessage> parseFrom(const std::vector<uint8_t> &bytes) {
-			IdentityMessage message;
-
-			std::memcpy(message.clientToken_.data(), bytes.data(), sizeof(boost::uuids::uuid));
-
-			std::memcpy(&message.nameLength_, bytes.data() + sizeof(boost::uuids::uuid), sizeof(size_t));
-			if (message.nameLength_ != bytes.size() - sizeof(size_t)) {
+		static std::optional<IdentifyMessage> parseFrom(const std::vector<uint8_t> &bytes) {
+			constexpr size_t messageHeaderSize = sizeof(clientToken_) + sizeof(nameLength_);
+			if (bytes.size() <= messageHeaderSize) {
 				return std::nullopt;
 			}
 
-			std::memcpy(message.name_.data(), bytes.data() + sizeof(boost::uuids::uuid) + sizeof(size_t), message.nameLength_);
+			IdentifyMessage message;
 
+			std::memcpy(message.clientToken_.data(), bytes.data(), sizeof(clientToken_));
+			std::memcpy(&message.nameLength_, bytes.data() + sizeof(clientToken_), sizeof(size_t));
+
+			if (message.nameLength_ != bytes.size() - messageHeaderSize) {
+				return std::nullopt;
+			}
+
+			message.name_.resize(message.nameLength_);
+			std::memcpy(message.name_.data(), bytes.data() + messageHeaderSize, message.nameLength_);
 			return message;
 		}
 	};
@@ -117,39 +126,39 @@ namespace chat::message {
 		}
 
 		static std::optional<ChatMessage> parseFrom(const std::vector<uint8_t> &bytes) {
-			ChatMessage message;
-			std::memcpy(message.roomId_.data(), bytes.data(), sizeof(boost::uuids::uuid));
-			std::memcpy(&message.textLength_, bytes.data(), sizeof(size_t));
-
-			if (message.textLength_ != bytes.size() - sizeof(size_t)) {
+			constexpr size_t messageHeaderSize = sizeof(roomId_) + sizeof(textLength_);
+			if (bytes.size() <= messageHeaderSize) {
 				return std::nullopt;
 			}
 
-			std::memcpy(message.text_.data(), bytes.data(), message.textLength_);
+			ChatMessage message;
+
+			std::memcpy(message.roomId_.data(), bytes.data(), sizeof(roomId_));
+			std::memcpy(&message.textLength_, bytes.data() + sizeof(roomId_), sizeof(size_t));
+
+			if (message.textLength_ != bytes.size() - messageHeaderSize) {
+				return std::nullopt;
+			}
+
+			message.text_.resize(message.textLength_);
+			std::memcpy(message.text_.data(), bytes.data() + messageHeaderSize, message.textLength_);
 			return message;
 		}
 	};
 
-	/*
-	 * Server sends to Client to notify of successful handshake and that the Client is now in the Room
-	 */
-	class ReadyMessage {
-	};
 
-
-	using AnyMessage = std::variant<JoinMessage, ChatMessage, LeaveMessage, ReadyMessage, IdentityMessage>;
-
+	using ClientMessage = std::variant<JoinMessage, ChatMessage, LeaveMessage, IdentifyMessage>;
 
 	/**
 	 *
-	 * @param messageType
 	 * @param bytes
+	 * @param messageType
 	 * @return
 	 */
-	static std::optional<AnyMessage> parseMessage(const std::vector<uint8_t> &bytes, MessageType messageType) {
+	static std::optional<ClientMessage> parseClientMessage(const std::vector<uint8_t> &bytes, MessageType messageType) {
 		switch (messageType) {
-			case MessageType::IDENTITY:
-				return IdentityMessage::parseFrom(bytes);
+			case MessageType::IDENTIFY:
+				return IdentifyMessage::parseFrom(bytes);
 			case MessageType::JOIN:
 				return JoinMessage::parseFrom(bytes);
 			case MessageType::LEAVE:
@@ -158,6 +167,6 @@ namespace chat::message {
 				return ChatMessage::parseFrom(bytes);
 			default:
 				return std::nullopt;
-		};
+		}
 	}
 }

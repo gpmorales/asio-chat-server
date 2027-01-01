@@ -7,7 +7,7 @@ namespace chat::message {
 	// Sent in the message header. Tells the receiver which body struct to parse.
 	enum class MessageType : uint16_t {
 		// Client to server
-		IDENTITY = 1,
+		IDENTIFY = 1,
 		JOIN,
 		LEAVE,
 		CHAT_SEND,
@@ -21,8 +21,8 @@ namespace chat::message {
 
 	inline std::string toName(MessageType messageType) {
 		switch (messageType) {
-			case MessageType::IDENTITY:
-				return "IDENTITY";
+			case MessageType::IDENTIFY:
+				return "IDENTIFY";
 			case MessageType::JOIN:
 				return "JOIN";
 			case MessageType::LEAVE:
